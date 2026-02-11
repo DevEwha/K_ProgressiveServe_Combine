@@ -46,18 +46,39 @@ STAGE_C_CHECKPOINTS = {
 # Helper Functions
 # ============================================================================
 
-def format_conversation(history):
-    """대화 기록을 프롬프트 형식으로 변환"""
+def format_conversation(history, tokenizer):
+    """
+    대화 기록을 프롬프트 형식으로 변환
+    tokenizer의 chat template을 사용하여 모델에 최적화된 형식으로 변환
+    """
     if not history:
         return ""
 
-    formatted = []
+    # 대화 기록을 chat format으로 변환
+    messages = []
     for turn in history:
-        formatted.append(f"User: {turn['user']}")
+        messages.append({"role": "user", "content": turn['user']})
         if turn.get('assistant'):
-            formatted.append(f"Assistant: {turn['assistant']}")
+            messages.append({"role": "assistant", "content": turn['assistant']})
 
-    return "\n".join(formatted)
+    # tokenizer의 chat template 사용
+    # add_generation_prompt=True: 마지막에 assistant 응답을 받을 수 있도록 프롬프트 추가
+    try:
+        formatted = tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True
+        )
+        return formatted
+    except Exception as e:
+        # chat template이 없는 경우 fallback
+        print(f"⚠️  Chat template not available, using simple format: {e}")
+        formatted = []
+        for turn in history:
+            formatted.append(f"[INST] {turn['user']} [/INST]")
+            if turn.get('assistant'):
+                formatted.append(turn['assistant'])
+        return " ".join(formatted) + " "
 
 
 def switch_to_stage2(model, model_name):
@@ -147,7 +168,11 @@ def main():
     # 모델 직접 접근
     model = llm.llm_engine.engine_core.engine_core.model_executor.driver_worker.worker.model_runner.model
 
+    # Tokenizer 가져오기 (chat template 사용)
+    tokenizer = llm.llm_engine.tokenizer
+
     print(f"✅ {MODEL_NAME.upper()} model loaded at Stage 1")
+    print(f"✅ Using chat template: {tokenizer.chat_template is not None}")
 
     # Sampling 파라미터
     sampling_params = SamplingParams(
@@ -243,8 +268,8 @@ def main():
             current_turn = {'user': user_input}
             conversation_history.append(current_turn)
 
-            # 전체 대화를 프롬프트로 변환
-            full_prompt = format_conversation(conversation_history) + "\nAssistant:"
+            # 전체 대화를 프롬프트로 변환 (tokenizer의 chat template 사용)
+            full_prompt = format_conversation(conversation_history, tokenizer)
 
             # 생성 (KV Cache 자동 활용)
             outputs = llm.generate([full_prompt], sampling_params)
